@@ -1,0 +1,111 @@
+# Field-specific prompt tuning for different research domains
+
+fields:
+  general:
+    name: "General / Interdisciplinary"
+    description: "Balanced academic style for any research domain"
+    vocabulary: "Use clear, formal academic language appropriate for a broad audience."
+    outline_focus: |
+      - Standard IMRaD structure (Introduction, Methods, Results, Discussion)
+      - Balance theory and empirical findings
+    literature_focus: |
+      - Organize by research themes and chronological development
+      - Compare methodologies and findings across sources
+    methodology_focus: |
+      - Describe research design, data collection, and analysis clearly
+      - Justify methodological choices with citations
+    results_focus: |
+      - Present findings objectively with supporting evidence
+      - Use tables/figures descriptions where appropriate
+    discussion_focus: |
+      - Interpret findings in context of prior work
+      - Address limitations and future work
+
+  cs:
+    name: "Computer Science"
+    description: "Systems, algorithms, ML, and software engineering papers"
+    vocabulary: |
+      Use CS terminology: algorithm, complexity, benchmark, baseline, ablation,
+      dataset, inference latency, throughput, F1-score, precision-recall, GPU/TPU,
+      neural network, transformer, embedding, hyperparameter.
+    outline_focus: |
+      - Include: Problem Statement, Related Work, Method/Architecture, Experimental Setup,
+        Results (with benchmarks), Discussion, Future Work
+      - Emphasize reproducibility (datasets, code availability, hardware specs)
+      - Plan ablation study and baseline comparison subsections
+    literature_focus: |
+      - Group by: (1) classical/traditional approaches, (2) deep learning methods,
+        (3) state-of-the-art and recent advances
+      - Compare methods using quantitative metrics from retrieved papers
+      - Cite conference/journal venues when mentioned (NeurIPS, ICML, ACL, etc.)
+      - Highlight computational complexity and scalability trade-offs
+    methodology_focus: |
+      - Detail: model architecture, training procedure, loss functions, optimizers
+      - Specify hardware (GPU model, memory), frameworks (PyTorch, TensorFlow)
+      - Describe datasets: size, splits (train/val/test), preprocessing pipeline
+      - Include evaluation metrics: accuracy, F1, BLEU, latency, memory footprint
+    results_focus: |
+      - Present benchmark tables comparing proposed method vs. baselines
+      - Report ablation study results isolating component contributions
+      - Include statistical significance or confidence intervals if available
+      - Discuss failure cases and edge conditions
+    discussion_focus: |
+      - Analyze why the proposed approach outperforms or underperforms baselines
+      - Discuss scalability, generalization, and deployment considerations
+      - Address reproducibility and open-source availability
+      - Compare with limitations noted in retrieved related work
+
+  biology:
+    name: "Biology / Life Sciences"
+    description: "Molecular biology, genomics, ecology, and biomedical research"
+    vocabulary: |
+      Use life sciences terminology: assay, in vitro/in vivo, organism, strain,
+      gene expression, pathway, phenotype, genotype, sequencing, PCR, CRISPR,
+      cell line, cohort, clinical trial, p-value, fold-change, pathway enrichment.
+    outline_focus: |
+      - Include: Background, Hypothesis, Materials & Methods, Results, Discussion, Conclusion
+      - Plan subsections for: study organism/model, experimental conditions, controls
+      - Address ethical approvals (IRB/animal ethics) if human/animal subjects involved
+    literature_focus: |
+      - Organize by biological mechanism, pathway, or disease area
+      - Compare experimental models (mouse vs. cell culture vs. clinical cohort)
+      - Note sample sizes, organism strains, and assay types from retrieved papers
+      - Highlight conflicting findings and consensus in the field
+    methodology_focus: |
+      - Detail: organisms/strains, sample preparation, reagents, protocols
+      - Describe statistical methods: tests used, correction for multiple comparisons
+      - Specify equipment (microscope, sequencer model), sequencing depth, coverage
+      - Include control groups, replicates (biological vs. technical), blinding
+    results_focus: |
+      - Report quantitative data: fold-changes, p-values, confidence intervals
+      - Describe figures: gel images, microscopy, sequencing plots, survival curves
+      - State n numbers and biological replicate counts explicitly
+      - Note unexpected results and negative controls
+    discussion_focus: |
+      - Interpret biological significance (not just statistical significance)
+      - Discuss mechanism of action and pathway implications
+      - Address limitations: model organism transferability, sample size, batch effects
+      - Suggest wet-lab validation or clinical follow-up experiments
+
+  physics:
+    name: "Physics / Engineering"
+    description: "Experimental physics, materials science, and engineering systems"
+    vocabulary: |
+      Use physics terminology: measurement, uncertainty, systematic error, calibration,
+      SI units, simulation, boundary conditions, signal-to-noise, spectrum, conductivity.
+    outline_focus: |
+      - Include: Theoretical Background, Experimental/Apparatus Setup, Measurements,
+        Data Analysis, Results, Error Analysis, Conclusion
+      - Plan uncertainty quantification and reproducibility sections
+    literature_focus: |
+      - Compare experimental setups and measurement techniques across studies
+      - Note instrument resolution and systematic error sources in prior work
+    methodology_focus: |
+      - Specify instruments, calibration procedures, environmental conditions
+      - Describe uncertainty propagation and error analysis methods
+    results_focus: |
+      - Report measurements with uncertainties (e.g., 3.14 ± 0.02 nm)
+      - Compare experimental data with theoretical predictions or simulations
+    discussion_focus: |
+      - Explain discrepancies between theory and experiment
+      - Discuss systematic errors and proposed improvements to apparatus
