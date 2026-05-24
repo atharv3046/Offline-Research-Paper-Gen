@@ -51,6 +51,7 @@ data/index/
 data/docs/
 data/chroma/
 data/output/
+data/citation_cache.json
 
 # Environment variables
 .env

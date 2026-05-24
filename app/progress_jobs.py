@@ -33,6 +33,8 @@ def create_job() -> str:
             "done": False,
             "result": None,
             "error": None,
+            "abort_requested": False,
+            "cancelled": False,
             "created": time.time(),
         }
     return job_id
@@ -63,6 +65,46 @@ def complete_job(job_id: str, result: dict[str, Any] | None = None) -> None:
         }
 
 
+def request_abort(job_id: str) -> bool:
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job or job["done"]:
+            return False
+        job["abort_requested"] = True
+        job["latest"] = {
+            "type": "progress",
+            "stage": "cancelled",
+            "message": "Cancellation requested…",
+            "progress": job.get("latest", {}).get("progress", 0)
+            if isinstance(job.get("latest"), dict)
+            else 0,
+        }
+        return True
+
+
+def is_job_aborted(job_id: str) -> bool:
+    with _lock:
+        job = _jobs.get(job_id)
+        return bool(job and job.get("abort_requested"))
+
+
+def cancel_job(job_id: str, message: str = "Generation cancelled by user") -> None:
+    with _lock:
+        job = _jobs.get(job_id)
+        if not job:
+            return
+        job["abort_requested"] = True
+        job["cancelled"] = True
+        job["done"] = True
+        job["error"] = message
+        job["latest"] = {
+            "type": "progress",
+            "stage": "cancelled",
+            "message": message,
+            "progress": 0,
+        }
+
+
 def fail_job(job_id: str, message: str) -> None:
     with _lock:
         job = _jobs.get(job_id)
@@ -89,5 +131,7 @@ def get_job(job_id: str) -> dict[str, Any] | None:
             "done": job["done"],
             "result": job["result"],
             "error": job["error"],
+            "cancelled": job.get("cancelled", False),
+            "abort_requested": job.get("abort_requested", False),
             "event_count": len(job["events"]),
         }

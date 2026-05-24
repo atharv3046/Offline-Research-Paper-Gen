@@ -17,6 +17,7 @@ from docx.oxml import OxmlElement
 from docx.shared import Inches, Pt, RGBColor
 
 from app.config import OUTPUT_DIR, ensure_dirs
+from app.paper.filenames import default_paper_filename
 
 
 # ── helpers ────────────────────────────────────────────────────────────────
@@ -127,11 +128,9 @@ def generate_paper_docx(
     """Convert markdown paper text to a styled Word document."""
     ensure_dirs()
 
-    safe_topic = re.sub(r"[^\w\s-]", "", topic)[:60].strip().replace(" ", "_")
     if not filename:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"paper_{safe_topic}_{timestamp}.docx"
-    output_path = OUTPUT_DIR / filename
+        filename = default_paper_filename(topic, "docx")
+    output_path = (OUTPUT_DIR / filename).resolve()
 
     doc = Document()
 

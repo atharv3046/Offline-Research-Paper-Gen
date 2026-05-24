@@ -162,12 +162,34 @@ def _extract_text_file(path: Path) -> list[dict[str, Any]]:
     return _make_chunks_from_text(text, path.name, [(1, 0)])
 
 
+def _extract_docx(path: Path) -> list[dict[str, Any]]:
+    from docx import Document
+    doc = Document(str(path))
+    text_parts: list[str] = []
+    for para in doc.paragraphs:
+        if para.text.strip():
+            text_parts.append(para.text.strip())
+    for table in doc.tables:
+        for row in table.rows:
+            row_text = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if row_text:
+                unique_row_text = []
+                for val in row_text:
+                    if not unique_row_text or unique_row_text[-1] != val:
+                        unique_row_text.append(val)
+                text_parts.append(" | ".join(unique_row_text))
+    full_text = "\n\n".join(text_parts)
+    return _make_chunks_from_text(full_text, path.name, [(1, 0)])
+
+
 def _load_document_chunks(path: Path) -> list[dict[str, Any]]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return _extract_pdf(path)
     if suffix in {".txt", ".md"}:
         return _extract_text_file(path)
+    if suffix == ".docx":
+        return _extract_docx(path)
     return []
 
 

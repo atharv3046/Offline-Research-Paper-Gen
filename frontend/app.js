@@ -1,6 +1,12 @@
 const API = "";
 const HISTORY_KEY = "paperforge_history";
+const USER_PROFILE_KEY = "paperforge_author";
 const MAX_HISTORY = 8;
+const MIN_TOPIC_CHARS = 25;
+const MAX_TOPIC_CHARS = 1500;
+
+let activeJobId = null;
+let pollTimer = null;
 
 const AGENT_STEPS = [
   { key: "outline", label: "Outline Agent", desc: "Creates paper structure & headings", icon: "1" },
@@ -73,7 +79,8 @@ async function loadOllamaModels() {
     const res = await fetch(`${API}/api/ollama/models`);
     const data = await res.json();
     if (data.success && data.models.length) {
-      const preferred = localStorage.getItem("paperforge_model") || "qwen3:14b";
+      const preferred =
+        localStorage.getItem("paperforge_model") || data.default_model || data.models[0];
       select.innerHTML = "";
       data.models.forEach((m) => {
         const opt = document.createElement("option");
@@ -81,13 +88,15 @@ async function loadOllamaModels() {
         opt.textContent = m;
         select.appendChild(opt);
       });
-      const match = [...select.options].find((o) => o.value === preferred || o.value.startsWith(preferred));
-      if (match) select.value = match.value;
-      else if ([...select.options].some((o) => o.value.includes("qwen3"))) {
-        select.value = [...select.options].find((o) => o.value.includes("qwen3")).value;
-      } else if ([...select.options].some((o) => o.value.includes("llama3"))) {
-        select.value = [...select.options].find((o) => o.value.includes("llama3")).value;
+      const match = [...select.options].find(
+        (o) => o.value === preferred || o.value.startsWith(String(preferred).split(":")[0] + ":")
+      );
+      if (match) {
+        select.value = match.value;
+      } else {
+        select.value = data.default_model || data.models[0];
       }
+      localStorage.setItem("paperforge_model", select.value);
       status.textContent = `Connected — ${data.models.length} model(s) ready`;
       status.className = "gen-note ok";
       pill.className = "spill ok";
@@ -127,17 +136,8 @@ async function refreshUI() {
   const sizeEl = document.getElementById("kb-size");
   if (sizeEl) sizeEl.textContent = totalSizeMB.toFixed(1) + " MB";
 
-  const hint = document.getElementById("generate-hint");
-  const btn = document.getElementById("generate-btn");
-  if (chunkCount > 0) {
-    hint.textContent = "Ready — outputs 8–10 page PDF with diagrams & figures (~15–25 min).";
-    hint.classList.add("ready");
-    btn.disabled = false;
-  } else {
-    hint.textContent = "Upload PDFs and wait for chunks > 0 to enable generation.";
-    hint.classList.remove("ready");
-    btn.disabled = true;
-  }
+  updateTopicValidation(chunkCount);
+  updateWmHints(chunkCount);
 
   const list = document.getElementById("file-list");
   list.innerHTML = "";
@@ -247,12 +247,95 @@ function setupGuide() {
   });
 }
 
+function getAuthorProfile() {
+  const nameEl = document.getElementById("user-name-input");
+  const roleEl = document.getElementById("user-role-input");
+  return {
+    author_name: (nameEl?.value || "Research User").trim() || "Research User",
+    author_affiliation: (roleEl?.value || "Ph.D. Student").trim() || "Ph.D. Student",
+  };
+}
+
+function saveAuthorProfile() {
+  localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(getAuthorProfile()));
+}
+
+function loadAuthorProfile() {
+  try {
+    const raw = localStorage.getItem(USER_PROFILE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    const nameEl = document.getElementById("user-name-input");
+    const roleEl = document.getElementById("user-role-input");
+    if (nameEl && data.author_name) nameEl.value = data.author_name;
+    if (roleEl && data.author_affiliation) roleEl.value = data.author_affiliation;
+  } catch {
+    /* ignore */
+  }
+}
+
+function setupAuthorProfile() {
+  loadAuthorProfile();
+  const nameEl = document.getElementById("user-name-input");
+  const roleEl = document.getElementById("user-role-input");
+  const persist = () => saveAuthorProfile();
+  nameEl?.addEventListener("change", persist);
+  roleEl?.addEventListener("change", persist);
+  nameEl?.addEventListener("blur", persist);
+  roleEl?.addEventListener("blur", persist);
+}
+
+function updateTopicValidation(chunkCount) {
+  const input = document.getElementById("topic-input");
+  const topic = (input?.value || "").trim();
+  const counter = document.getElementById("topic-count");
+  const hint = document.getElementById("generate-hint");
+  const btn = document.getElementById("generate-btn");
+
+  if (counter) {
+    counter.textContent = `${topic.length} / ${MAX_TOPIC_CHARS}`;
+    counter.classList.toggle("topic-short", topic.length > 0 && topic.length < MIN_TOPIC_CHARS);
+    counter.classList.toggle("topic-ok", topic.length >= MIN_TOPIC_CHARS);
+  }
+
+  if (!hint || !btn || chunkCount === undefined) return;
+
+  if (chunkCount <= 0) {
+    hint.textContent = "Upload PDFs and rebuild index to enable generation.";
+    hint.classList.remove("ready");
+    btn.disabled = true;
+  } else if (topic.length < MIN_TOPIC_CHARS) {
+    hint.textContent = `Enter a detailed topic (at least ${MIN_TOPIC_CHARS} characters).`;
+    hint.classList.remove("ready");
+    btn.disabled = true;
+  } else {
+    hint.textContent =
+      "Ready — outputs 15–20 page PDF (~5 figures, ~20–30 min generation).";
+    hint.classList.add("ready");
+    btn.disabled = false;
+  }
+}
+
+function updateWmHints(chunkCount) {
+  document.querySelectorAll(".wm-hint").forEach((el) => {
+    const disabled = chunkCount <= 0;
+    el.classList.toggle("disabled", disabled);
+    if (disabled) {
+      el.setAttribute("aria-disabled", "true");
+      el.title = "Upload PDFs and rebuild the index first";
+    } else {
+      el.removeAttribute("aria-disabled");
+      el.title = "";
+    }
+  });
+}
+
 /* ── Topic input ── */
 function setupTopicInput() {
   const input = document.getElementById("topic-input");
   const counter = document.getElementById("topic-count");
   input.addEventListener("input", () => {
-    counter.textContent = `${input.value.length} / 500`;
+    fetchHealth().then((h) => updateTopicValidation(h.index?.chunk_count ?? 0));
   });
 
   document.querySelectorAll(".chip").forEach((chip) => {
@@ -266,6 +349,52 @@ function setupTopicInput() {
 }
 
 /* ── Agent pipeline preview highlight ── */
+function resetPipelineLiveLabels() {
+  const w = document.getElementById("writer-live-label");
+  const r = document.getElementById("refiner-live-label");
+  const o = document.querySelector('[data-agent="outline"] small');
+  const l = document.querySelector('[data-agent="literature_review"] small');
+  if (w) w.textContent = "8 sections";
+  if (r) r.textContent = "Polish";
+  if (o) o.textContent = "Structure";
+  if (l) l.textContent = "RAG + cites";
+}
+
+function updatePipelineLiveStatus(event) {
+  if (!event) return;
+  const writerSmall = document.getElementById("writer-live-label");
+  const refinerSmall = document.getElementById("refiner-live-label");
+  const outlineSmall = document.querySelector('[data-agent="outline"] small');
+  const litSmall = document.querySelector('[data-agent="literature_review"] small');
+  const planPreview = document.getElementById("outline-plan-preview");
+
+  if (event.milestone === "outline_plan" && event.message) {
+    const text = event.message.replace(/^Planned:\s*/i, "");
+    if (outlineSmall) outlineSmall.textContent = text;
+    if (planPreview) {
+      planPreview.textContent = `📋 ${event.message}`;
+      planPreview.classList.remove("hidden");
+    }
+  }
+  if (event.milestone === "literature_citations" && event.message && litSmall) {
+    litSmall.textContent = event.message;
+  }
+  if (event.stage === "section_writer") {
+    if (writerSmall) {
+      writerSmall.textContent = event.section
+        ? `Writing: ${event.section}…`
+        : "Writing sections…";
+    }
+  }
+  if (event.stage === "content_refiner") {
+    if (refinerSmall) {
+      refinerSmall.textContent = event.section
+        ? `Refining: ${event.section}…`
+        : "Refining…";
+    }
+  }
+}
+
 function highlightPipelineAgent(stage) {
   const map = {
     started: "outline",
@@ -274,6 +403,7 @@ function highlightPipelineAgent(stage) {
     section_writer: "section_writer",
     content_refiner: "content_refiner",
     complete: "content_refiner",
+    cancelled: "content_refiner",
   };
   const active = map[stage];
   document.querySelectorAll(".pipeline-row .pipe-agent").forEach((card) => {
@@ -295,6 +425,7 @@ function initProgress() {
   const pct = document.getElementById("progress-pct");
 
   section.classList.remove("hidden");
+  section.classList.add("progress-reveal");
   bar.style.width = "0%";
   bar.classList.add("running");
   pct.textContent = "0%";
@@ -306,6 +437,7 @@ function initProgress() {
     const div = document.createElement("div");
     div.className = `agent-step-item${i === 0 ? " active" : ""}`;
     div.id = `step-${step.key}`;
+    div.style.animationDelay = `${i * 0.1}s`;
     div.innerHTML = `
       <span class="agent-step-icon">${step.icon}</span>
       <div>
@@ -317,6 +449,19 @@ function initProgress() {
 
   startElapsedTimer();
   highlightPipelineAgent("started");
+  showCancelButtons(true);
+}
+
+function showCancelButtons(show) {
+  ["cancel-generate-btn", "cancel-generate-btn-progress"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle("hidden", !show);
+    if (show) {
+      el.disabled = false;
+      el.textContent = id.includes("progress") ? "Stop" : "Stop generation";
+    }
+  });
 }
 
 function startElapsedTimer() {
@@ -425,6 +570,123 @@ function setupTabs() {
   });
 }
 
+async function retryExportFormats() {
+  if (!lastPaperData?.final_paper) {
+    showToast("No paper content to export", "error");
+    return;
+  }
+  const btn = document.getElementById("retry-export-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Building files…";
+  }
+  const author = getAuthorProfile();
+  try {
+    const res = await fetch(`${API}/api/paper/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        final_paper: lastPaperData.final_paper,
+        topic: lastPaperData.topic || document.getElementById("topic-input").value.trim(),
+        field: lastPaperData.field || document.getElementById("field-select").value,
+        sources: lastPaperData.sources || [],
+        generate_pdf: document.getElementById("gen-pdf")?.checked ?? true,
+        generate_docx: document.getElementById("gen-docx")?.checked ?? true,
+        generate_latex: document.getElementById("gen-latex")?.checked ?? true,
+        author_name: author.author_name,
+        author_affiliation: author.author_affiliation,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "Export failed");
+    }
+    const exported = await res.json();
+    showPaperResult({ ...lastPaperData, ...exported });
+    showToast("Download files ready", "success");
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Build downloads";
+    }
+  }
+}
+
+function updateExportUI(data) {
+  const pdfLink = document.getElementById("pdf-download");
+  const docxLink = document.getElementById("docx-download");
+  const latexLink = document.getElementById("latex-download");
+  const retryBtn = document.getElementById("retry-export-btn");
+  const statusEl = document.getElementById("export-status");
+
+  const wantPdf = document.getElementById("gen-pdf")?.checked ?? true;
+  const wantDocx = document.getElementById("gen-docx")?.checked ?? true;
+  const wantLatex = document.getElementById("gen-latex")?.checked ?? true;
+
+  const lines = [];
+  let anyMissing = false;
+
+  if (wantPdf) {
+    if (data.pdf_url) {
+      pdfLink.href = data.pdf_url;
+      pdfLink.classList.remove("hidden");
+    } else {
+      pdfLink.classList.add("hidden");
+      anyMissing = true;
+      lines.push(`PDF: ${data.pdf_error || "not generated"}`);
+    }
+  } else {
+    pdfLink.classList.add("hidden");
+  }
+
+  if (wantDocx) {
+    if (data.docx_url) {
+      docxLink.href = data.docx_url;
+      docxLink.download = data.docx_filename || "paper.docx";
+      docxLink.classList.remove("hidden");
+    } else {
+      docxLink.classList.add("hidden");
+      anyMissing = true;
+      lines.push(`DOCX: ${data.docx_error || "not generated"}`);
+    }
+  } else {
+    docxLink.classList.add("hidden");
+  }
+
+  if (wantLatex) {
+    if (data.latex_url) {
+      latexLink.href = data.latex_url;
+      latexLink.download = data.latex_filename || "paper.tex";
+      latexLink.classList.remove("hidden");
+    } else {
+      latexLink.classList.add("hidden");
+      anyMissing = true;
+      lines.push(`LaTeX: ${data.latex_error || "not generated"}`);
+    }
+  } else {
+    latexLink.classList.add("hidden");
+  }
+
+  if (statusEl) {
+    if (anyMissing) {
+      statusEl.textContent = lines.join(" · ");
+      statusEl.classList.remove("hidden");
+      statusEl.classList.add("err");
+    } else if (data.pdf_url || data.docx_url || data.latex_url) {
+      statusEl.textContent = "Downloads ready — use the buttons above.";
+      statusEl.classList.remove("hidden", "err");
+    } else {
+      statusEl.classList.add("hidden");
+    }
+  }
+
+  if (retryBtn) {
+    retryBtn.classList.toggle("hidden", !anyMissing);
+  }
+}
+
 function showPaperResult(data) {
   lastPaperData = data;
   const section = document.getElementById("output-section");
@@ -432,9 +694,6 @@ function showPaperResult(data) {
   const raw = document.getElementById("tab-raw");
   const sources = document.getElementById("tab-sources");
   const meta = document.getElementById("output-meta");
-  const pdfLink = document.getElementById("pdf-download");
-  const docxLink = document.getElementById("docx-download");
-  const latexLink = document.getElementById("latex-download");
 
   const text = data.final_paper || "No paper text returned.";
   preview.innerHTML = renderMarkdown(text);
@@ -451,36 +710,24 @@ function showPaperResult(data) {
     sources.innerHTML = "<li>No sources cited.</li>";
   }
 
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
   const pages = data.pdf_pages ? `${data.pdf_pages} pages` : "";
   const figs = data.figures_count ? ` · ${data.figures_count} figures` : "";
-  meta.textContent = `${data.field || "general"} · ${data.model || "?"} · ${data.total_execution_time || "?"}s · ${text.split(/\s+/).length} words${pages ? ` · ${pages}` : ""}${figs}`;
+  const pageNote =
+    data.pdf_pages && (data.pdf_pages < 15 || data.pdf_pages > 20)
+      ? " · ⚠ outside 15–20 page target"
+      : "";
+  meta.textContent = `${data.field || "general"} · ${data.model || "?"} · ${data.total_execution_time || "?"}s · ${wordCount} words${pages ? ` · ${pages}` : ""}${pageNote}${figs}`;
 
   section.classList.remove("hidden");
   section.classList.add("success-pop");
   setTimeout(() => section.classList.remove("success-pop"), 600);
 
-  if (data.pdf_url) {
-    pdfLink.href = data.pdf_url;
-    pdfLink.classList.remove("hidden");
-  } else {
-    pdfLink.classList.add("hidden");
-  }
+  updateExportUI(data);
 
-  if (data.docx_url) {
-    docxLink.href = data.docx_url;
-    docxLink.download = data.docx_filename || "paper.docx";
-    docxLink.classList.remove("hidden");
-  } else {
-    docxLink.classList.add("hidden");
-  }
-
-  if (data.latex_url) {
-    latexLink.href = data.latex_url;
-    latexLink.download = data.latex_filename || "paper.tex";
-    latexLink.classList.remove("hidden");
-  } else {
-    latexLink.classList.add("hidden");
-  }
+  if (data.pdf_error) showToast(`PDF export failed: ${data.pdf_error}`, "error");
+  if (data.docx_error) showToast(`DOCX export failed: ${data.docx_error}`, "error");
+  if (data.latex_error) showToast(`LaTeX export failed: ${data.latex_error}`, "error");
 
   saveHistory(data);
   section.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -489,13 +736,24 @@ function showPaperResult(data) {
 /* ── History ── */
 function saveHistory(data) {
   let hist = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+  // Avoid duplicating the same topic
+  hist = hist.filter((h) => h.topic !== data.topic);
   hist.unshift({
     topic: data.topic,
     field: data.field,
     model: data.model,
     time: data.total_execution_time,
     at: new Date().toISOString(),
-    preview: (data.final_paper || "").slice(0, 200),
+    final_paper: data.final_paper,
+    pdf_url: data.pdf_url,
+    pdf_filename: data.pdf_filename,
+    pdf_pages: data.pdf_pages,
+    figures_count: data.figures_count,
+    docx_url: data.docx_url,
+    docx_filename: data.docx_filename,
+    latex_url: data.latex_url,
+    latex_filename: data.latex_filename,
+    sources: data.sources,
   });
   hist = hist.slice(0, MAX_HISTORY);
   localStorage.setItem(HISTORY_KEY, JSON.stringify(hist));
@@ -518,7 +776,28 @@ function renderHistory() {
       document.getElementById("topic-input").value = h.topic;
       document.getElementById("field-select").value = h.field || "general";
       updateFieldHint();
-      showToast("Loaded topic from history", "info");
+      
+      if (h.final_paper) {
+        showPaperResult({
+          topic: h.topic,
+          field: h.field,
+          model: h.model,
+          total_execution_time: h.time,
+          final_paper: h.final_paper,
+          pdf_url: h.pdf_url,
+          pdf_filename: h.pdf_filename,
+          pdf_pages: h.pdf_pages,
+          figures_count: h.figures_count,
+          docx_url: h.docx_url,
+          docx_filename: h.docx_filename,
+          latex_url: h.latex_url,
+          latex_filename: h.latex_filename,
+          sources: h.sources,
+        });
+        showToast("Loaded paper from history", "success");
+      } else {
+        showToast("Loaded topic from history", "info");
+      }
     };
     list.appendChild(li);
   });
@@ -550,6 +829,8 @@ function handleStreamEvent(event) {
     );
     if (event.stage && event.stage !== "working") {
       setActiveStep(event.stage === "connected" ? "started" : event.stage);
+      highlightPipelineAgent(event.stage);
+      updatePipelineLiveStatus(event);
     }
     if (event.section) {
       updateProgressBar(
@@ -565,21 +846,47 @@ function handleStreamEvent(event) {
   return null;
 }
 
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  activeJobId = null;
+}
+
+async function cancelGeneration() {
+  if (!activeJobId) return;
+  showCancelButtons(true);
+  document.querySelectorAll(".btn-cancel").forEach((b) => {
+    b.disabled = true;
+    b.textContent = b.id.includes("progress") ? "Stopping…" : "Stopping generation…";
+  });
+  try {
+    await fetch(`${API}/api/paper/job/${activeJobId}/cancel`, { method: "POST" });
+    updateProgressBar(null, "Cancellation requested — finishing current step…");
+    showToast("Stopping generation…", "info");
+  } catch {
+    showToast("Could not send cancel request", "error");
+  }
+}
+
 function pollPaperJob(jobId) {
+  activeJobId = jobId;
   return new Promise((resolve, reject) => {
     let polls = 0;
     const maxPolls = 7200;
-    const timer = setInterval(async () => {
+    stopPolling();
+    pollTimer = setInterval(async () => {
       polls += 1;
       if (polls > maxPolls) {
-        clearInterval(timer);
+        stopPolling();
         reject(new Error("Pipeline timed out after 2 hours"));
         return;
       }
       try {
         const res = await fetch(`${API}/api/paper/job/${jobId}`);
         if (!res.ok) {
-          clearInterval(timer);
+          stopPolling();
           reject(new Error("Lost connection to pipeline job"));
           return;
         }
@@ -590,15 +897,17 @@ function pollPaperJob(jobId) {
           updateProgressBar(null, "Pipeline running…");
         }
         if (status.done) {
-          clearInterval(timer);
-          if (status.error) {
+          stopPolling();
+          if (status.cancelled || (status.error && /cancel/i.test(status.error))) {
+            reject(new Error(status.error || "Generation cancelled"));
+          } else if (status.error) {
             reject(new Error(status.error));
           } else {
             resolve(status.result);
           }
         }
       } catch (err) {
-        clearInterval(timer);
+        stopPolling();
         reject(err);
       }
     }, 1000);
@@ -669,12 +978,31 @@ async function generatePaper() {
   const topic = document.getElementById("topic-input").value.trim();
   const model = document.getElementById("model-select").value;
   const field = document.getElementById("field-select").value;
+
+  if (!model) {
+    showToast("No Ollama model available. Run: ollama pull llama3:8b", "error");
+    await loadOllamaModels();
+    return;
+  }
+  
+  const generate_pdf = document.getElementById("gen-pdf").checked;
+  const generate_docx = document.getElementById("gen-docx").checked;
+  const generate_latex = document.getElementById("gen-latex").checked;
+
   const btn = document.getElementById("generate-btn");
   const spinner = document.getElementById("gen-spinner");
   const btnText = btn.querySelector(".btn-generate-text");
 
-  if (!topic || topic.length < 5) {
-    showToast("Enter a research topic (at least 5 characters)", "error");
+  if (!topic || topic.length < MIN_TOPIC_CHARS) {
+    showToast(`Enter a research topic (at least ${MIN_TOPIC_CHARS} characters)`, "error");
+    return;
+  }
+
+  saveAuthorProfile();
+  const author = getAuthorProfile();
+
+  if (!generate_pdf && !generate_docx && !generate_latex) {
+    showToast("Please select at least one format to generate", "error");
     return;
   }
 
@@ -693,7 +1021,17 @@ async function generatePaper() {
     const startRes = await fetch(`${API}/api/paper/generate/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topic, model, field, generate_pdf: true, generate_docx: true, generate_latex: true }),
+      body: JSON.stringify({
+        topic,
+        model,
+        field,
+        format_template_arxiv: document.getElementById("format-template-arxiv")?.value.trim() || "",
+        generate_pdf,
+        generate_docx,
+        generate_latex,
+        author_name: author.author_name,
+        author_affiliation: author.author_affiliation,
+      }),
     });
 
     if (!startRes.ok) {
@@ -718,10 +1056,14 @@ async function generatePaper() {
     showToast("Research paper generated successfully!", "success");
   } catch (err) {
     stopElapsedTimer();
+    stopPolling();
     document.getElementById("progress-bar").classList.remove("running");
-    showToast(err.message, "error");
-    updateProgressBar(null, `Failed: ${err.message}`);
+    const cancelled = /cancel/i.test(err.message);
+    showToast(err.message, cancelled ? "info" : "error");
+    updateProgressBar(null, cancelled ? err.message : `Failed: ${err.message}`);
   } finally {
+    showCancelButtons(false);
+    resetPipelineLiveLabels();
     btn.disabled = false;
     btnText.textContent = "Generate Research Paper";
     spinner.classList.add("hidden");
@@ -734,6 +1076,13 @@ async function generatePaper() {
    ═══════════════════════════════════════════ */
 
 /* ── Topbar Tab Switching ── */
+function animateView(viewEl) {
+  if (!viewEl) return;
+  viewEl.classList.remove("view-enter");
+  void viewEl.offsetWidth;
+  viewEl.classList.add("view-enter");
+}
+
 function setupViewTabs() {
   const tabQuick  = document.getElementById("tab-chat");
   const tabMulti  = document.getElementById("tab-generate");
@@ -745,6 +1094,7 @@ function setupViewTabs() {
     tabMulti.classList.remove("active");
     viewChat.classList.remove("hidden");
     viewGen.classList.add("hidden");
+    animateView(viewChat);
   });
 
   tabMulti.addEventListener("click", () => {
@@ -752,6 +1102,23 @@ function setupViewTabs() {
     tabQuick.classList.remove("active");
     viewGen.classList.remove("hidden");
     viewChat.classList.add("hidden");
+    animateView(viewGen);
+    document.querySelectorAll("#view-generate .card").forEach((card, i) => {
+      card.classList.add("stagger-in");
+      card.style.animationDelay = `${i * 0.07}s`;
+    });
+  });
+}
+
+function setupPageAnimations() {
+  document.querySelector(".sidebar-brand")?.classList.add("stagger-in");
+  document.querySelectorAll(".sidebar-group, .kb-stat-card").forEach((el, i) => {
+    el.classList.add("stagger-in");
+    el.style.animationDelay = `${0.05 + i * 0.04}s`;
+  });
+  document.querySelectorAll("#view-generate .card").forEach((card, i) => {
+    card.classList.add("stagger-in");
+    card.style.animationDelay = `${0.15 + i * 0.06}s`;
   });
 }
 
@@ -818,6 +1185,12 @@ function setupChat() {
   async function sendMessage() {
     const query = textarea.value.trim();
     if (!query) return;
+
+    const health = await fetchHealth();
+    if ((health.index?.chunk_count ?? 0) <= 0) {
+      showToast("Upload PDFs and rebuild the index before chatting", "error");
+      return;
+    }
 
     addMessage(query, "user");
     textarea.value = "";
@@ -968,17 +1341,21 @@ document.getElementById("close-instructions-btn")?.addEventListener("click", () 
 });
 
 // Wire wm-hint chips to chat
-document.querySelectorAll(".wm-hint").forEach(hint => {
-  hint.addEventListener("click", () => {
-    const q = hint.dataset.q;
-    const ta = document.getElementById("chat-input");
-    if (ta && q) {
-      ta.value = q;
-      ta.dispatchEvent(new Event("input"));
-      ta.focus();
-    }
+  document.querySelectorAll(".wm-hint").forEach((hint) => {
+    hint.addEventListener("click", () => {
+      if (hint.classList.contains("disabled")) {
+        showToast("Upload PDFs and rebuild the index first", "info");
+        return;
+      }
+      const q = hint.dataset.q;
+      const ta = document.getElementById("chat-input");
+      if (ta && q) {
+        ta.value = q;
+        ta.dispatchEvent(new Event("input"));
+        ta.focus();
+      }
+    });
   });
-});
 document.getElementById("field-select").addEventListener("change", updateFieldHint);
 document.getElementById("model-select").addEventListener("change", (e) => {
   localStorage.setItem("paperforge_model", e.target.value);
@@ -990,7 +1367,12 @@ setupTopicInput();
 setupTabs();
 setupCopy();
 setupViewTabs();
+setupPageAnimations();
+setupAuthorProfile();
 setupChat();
+document.getElementById("cancel-generate-btn")?.addEventListener("click", cancelGeneration);
+document.getElementById("cancel-generate-btn-progress")?.addEventListener("click", cancelGeneration);
+document.getElementById("retry-export-btn")?.addEventListener("click", retryExportFormats);
 setupConvDate();
 setupNewResearch();
 renderHistory();

@@ -13,6 +13,17 @@ import re
 # ─── Prompt leakage patterns ─────────────────────────────────────────────
 
 LEAKAGE_PATTERNS = [
+    r"(?i)write\s+(?:an?\s+)?ieee[- ]?style\s+academic\s+research\s+paper",
+    r"(?i)formatting requirements\s*:",
+    r"(?i)structure style\s*:",
+    r"(?i)important rules\s*:",
+    r"(?i)use the uploaded paper\s*\(arxiv",
+    r"(?i)only imitate the format",
+    r"(?i)first create only the formatted outline",
+    r"(?i)do not copy text/content from the reference",
+    r"(?i)generate meaningful conceptual diagrams only",
+    r"(?i)no hallucinated facts",
+    r"(?i)use only uploaded research papers as evidence",
     r"(?i)develop an academic research paper on",
     r"(?i)write a comprehensive related work",
     r"(?i)research topic:\s*",
@@ -247,12 +258,34 @@ def sanitize_paper(text: str, topic: str = "") -> str:
     # 6. Remove raw arXiv citations
     out = RAW_ARXIV_CITE.sub("", out)
 
-    # 7. Remove paragraphs that are mostly instruction echo
+    # 7. Remove numbered instruction outlines (1. Abstract 2. Introduction …)
+    out = re.sub(
+        r"(?ms)^\s*\d+\.\s+(?:Abstract|Introduction|Literature Review|Problem Statement|"
+        r"Proposed Architecture|Methodology|Evaluation|Challenges|Future Scope|Conclusion|References)"
+        r"[^\n]*(?:\n(?!\s*\d+\.\s)[^\n]*)*",
+        "",
+        out,
+    )
+
+    # 8. Remove paragraphs that are mostly instruction echo
     paragraphs = out.split("\n\n")
     cleaned_paras: list[str] = []
     for para in paragraphs:
         lower = para.lower()
         if lower.count("develop an academic research paper") >= 1 and len(para) < 500:
+            continue
+        if re.search(r"write\s+ieee[- ]?style\s+academic\s+research\s+paper", lower):
+            continue
+        if sum(
+            1
+            for m in (
+                "formatting requirements",
+                "important rules",
+                "structure style",
+                "no hallucinated",
+            )
+            if m in lower
+        ) >= 2:
             continue
         if re.match(r"^#{1,3}\s+(Appendix|Supplementary)", para, re.I):
             if "develop an academic" in lower or "allowed sources" in lower:
@@ -260,10 +293,10 @@ def sanitize_paper(text: str, topic: str = "") -> str:
         cleaned_paras.append(para)
     out = "\n\n".join(cleaned_paras)
 
-    # 8. Strip appendix leakage
+    # 9. Strip appendix leakage
     out = _strip_appendix_leakage(out)
 
-    # 9. Clean up whitespace
+    # 10. Clean up whitespace
     out = re.sub(r"\n{3,}", "\n\n", out)
     out = re.sub(r"[ \t]+\n", "\n", out)
     out = re.sub(r"\s+([.,;:!?])", r"\1", out)

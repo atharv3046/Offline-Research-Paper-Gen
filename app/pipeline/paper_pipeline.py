@@ -14,9 +14,11 @@ from app.agents.content_refiner import ContentRefinerAgent
 from app.agents.literature_review import LiteratureReviewAgent
 from app.agents.outline import OutlineAgent
 from app.agents.section_writer import SectionWriterAgent
+from app.config import MAX_PAPER_WORDS, MAX_PDF_PAGES, MIN_PDF_PAGES, TARGET_PAPER_WORDS
 from app.field_config import build_field_context, get_field_section_hint
-from app.agents.prompts import MASTER_REFINER_PROMPT
+from app.agents.prompts import FORMAT_TEMPLATE_RULES, MASTER_REFINER_PROMPT
 from app.paper.editor import apply_editor_pass, corpus_has_metrics, short_sections
+from app.paper.topic_parser import parse_topic_input
 from app.paper.references import (
     build_numbered_paper_and_references,
     extract_verbatim_metrics,
@@ -32,6 +34,67 @@ from app.rag.indexer import (
 logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[dict[str, Any]], None]
+AbortCallback = Callable[[], bool]
+
+
+class PipelineAbortedError(Exception):
+    """Raised when the user cancels an in-flight generation job."""
+
+
+def _estimate_from_outline(outline: str, sections_to_write: list[str]) -> dict[str, int]:
+    headings = re.findall(r"^#{1,3}\s+(.+)$", outline, re.MULTILINE)
+    section_count = len(headings) if headings else len(sections_to_write) + 3
+    planned_words = (
+        LITERATURE_WORD_TARGET
+        + sum(SECTION_WORD_TARGETS.get(s, 1000) for s in sections_to_write)
+        + 300
+    )
+    planned_pages = min(MAX_PDF_PAGES, max(MIN_PDF_PAGES, round(planned_words / 350)))
+    return {
+        "planned_sections": section_count,
+        "planned_words": planned_words,
+        "planned_pages": planned_pages,
+    }
+
+
+def _format_template_context(arxiv_id: str) -> str:
+    """Retrieve structure/heading excerpts from the format-template paper in the corpus."""
+    chunks: list[dict] = []
+    seen: set[str] = set()
+    for query in (
+        f"arXiv {arxiv_id} abstract keywords section headings",
+        f"{arxiv_id} introduction methodology evaluation conclusion references",
+        f"section structure figure table caption {arxiv_id}",
+    ):
+        for hit in retrieve(query, k=4):
+            key = (hit.get("content") or "")[:100]
+            if key in seen:
+                continue
+            seen.add(key)
+            chunks.append(hit)
+    if not chunks:
+        return (
+            f"(arXiv:{arxiv_id} not found in the knowledge base — "
+            "upload that PDF first, then regenerate.)"
+        )
+    parts: list[str] = []
+    for hit in chunks[:10]:
+        src = hit.get("source") or hit.get("metadata", {}).get("source", "source")
+        body = (hit.get("content") or "")[:1400]
+        parts.append(f"--- [{src}] ---\n{body}")
+    return "\n\n".join(parts)
+
+
+def _count_inline_citations(text: str) -> int:
+    return len(
+        set(
+            re.findall(
+                r"\[([^\]]+\.(?:pdf|txt|md))\]",
+                text,
+                flags=re.IGNORECASE,
+            )
+        )
+    )
 
 SECTIONS_TO_WRITE = [
     "Introduction",
@@ -55,35 +118,33 @@ SECTION_FIELD_KEY = {
     "Conclusion": "discussion",
 }
 
-# Minimum words per section to reach 12+ pages (+ figures in PDF)
+# Word targets tuned for 15–20 PDF pages (~5 figures + front matter)
 SECTION_WORD_TARGETS = {
-    "Introduction": 1200,
-    "Methodology": 1200,
-    "Architecture": 1100,
-    "Results": 1300,
-    "Discussion": 1200,
-    "Limitations": 600,
-    "Future Work": 600,
-    "Conclusion": 800,
+    "Introduction": 650,
+    "Methodology": 650,
+    "Architecture": 550,
+    "Results": 700,
+    "Discussion": 650,
+    "Limitations": 320,
+    "Future Work": 320,
+    "Conclusion": 450,
 }
-LITERATURE_WORD_TARGET = 1800
-REFINER_WORD_TARGET = 8000
+LITERATURE_WORD_TARGET = 900
+REFINER_WORD_TARGET = TARGET_PAPER_WORDS
 
-# Minimum word targets for the REFINEMENT pass (can be slightly lower than writing targets
-# since the section already has a draft; the refiner polishes + expands)
 SECTION_REFINE_TARGETS = {
-    "Related Work": 1600,
-    "Introduction": 1100,
-    "Methodology": 1100,
-    "Architecture": 1000,
-    "Results": 1200,
-    "Evaluation / Findings": 1200,
-    "Discussion": 1100,
-    "Limitations": 550,
-    "Future Work": 550,
-    "Future Scope": 550,
-    "Conclusion": 750,
-    "Abstract": 250,
+    "Related Work": 850,
+    "Introduction": 600,
+    "Methodology": 600,
+    "Architecture": 500,
+    "Results": 650,
+    "Evaluation / Findings": 650,
+    "Discussion": 600,
+    "Limitations": 300,
+    "Future Work": 300,
+    "Future Scope": 300,
+    "Conclusion": 400,
+    "Abstract": 220,
 }
 
 
@@ -127,6 +188,32 @@ def _word_count(text: str) -> int:
     return len(body.split())
 
 
+def _trim_paper_to_word_limit(text: str, max_words: int = MAX_PAPER_WORDS) -> str:
+    """Trim trailing sections if the draft exceeds the page budget."""
+    current = _word_count(text)
+    if current <= max_words:
+        return text
+
+    parts = re.split(r"(?=\n## )", text.strip())
+    kept: list[str] = []
+    total = 0
+    for part in parts:
+        wc = _word_count(part)
+        if total + wc > max_words and kept:
+            break
+        kept.append(part.strip())
+        total += wc
+
+    trimmed = "\n\n".join(p for p in kept if p)
+    logger.warning(
+        "Paper trimmed from %d to ~%d words (budget %d for 15–20 pages)",
+        current,
+        _word_count(trimmed),
+        max_words,
+    )
+    return trimmed
+
+
 def _ensure_section_length(
     section_name: str,
     content: str,
@@ -136,7 +223,7 @@ def _ensure_section_length(
     topic: str,
     allowed_sources: str,
     extra_context: str = "",
-    max_retries: int = 2,
+    max_retries: int = 1,
 ) -> str:
     """
     If the section is below 80% of target_words, issue a targeted
@@ -260,12 +347,24 @@ def run_paper_pipeline(
     model: str,
     field: str = "general",
     on_progress: ProgressCallback | None = None,
+    should_abort: AbortCallback | None = None,
+    format_template_arxiv: str | None = None,
 ) -> dict[str, Any]:
     """Run the full 4-agent paper writing pipeline."""
+
+    raw_topic = topic
+    parsed = parse_topic_input(topic, format_template_arxiv)
+    topic = parsed.title
+
+    def _check_abort() -> None:
+        if should_abort and should_abort():
+            raise PipelineAbortedError("Generation cancelled by user")
+
     start = time.time()
     steps: list[dict[str, Any]] = []
     field_ctx = build_field_context(field)
 
+    _check_abort()
     _emit(on_progress, {
         "stage": "started",
         "message": f"Pipeline started (field={field})",
@@ -294,33 +393,71 @@ def run_paper_pipeline(
         "message": "Outline Agent: calling Ollama (please wait)…",
         "progress": 5,
     })
-    outline_prompt = f"""Research Topic: {topic}
+    template_block = ""
+    if parsed.format_template_arxiv:
+        template_block = f"""
+{FORMAT_TEMPLATE_RULES}
+
+FORMAT TEMPLATE EXCERPTS (arXiv:{parsed.format_template_arxiv}) — structure/style ONLY:
+{_format_template_context(parsed.format_template_arxiv)}
+
+Mirror this template's section numbering, heading hierarchy, abstract/keywords layout,
+and figure/table presentation. Do NOT copy its sentences or results.
+"""
+
+    instructions_block = ""
+    if parsed.instructions:
+        instructions_block = f"""
+Author notes (constraints only — never paste into the outline):
+{parsed.instructions[:1200]}
+"""
+
+    outline_prompt = f"""Paper title: {topic}
 
 {field_ctx}
 
 Field-specific outline guidance:
 {outline_hint}
+{template_block}
+{instructions_block}
 
-Background from indexed papers:
+Background from indexed papers (content evidence for YOUR topic):
 {outline_context}
 
-Create a complete academic paper outline for a MINIMUM 12-page research paper (minimum 8000 words of body text).
-Include: Title, Abstract (brief bullet points), and all major section headings with 4-6 bullet points each.
-Every section must be substantive — plan at least 3 detailed paragraphs per section.
-Sections MUST appear in this order:
-Abstract, Introduction, Related Work, Methodology, Architecture, Evaluation/Results,
-Discussion, Limitations, Future Work, Conclusion, References.
-Plan for 10 figures: pipeline flowchart, system architecture diagram, methodology loop,
-bar chart (comparisons), line graph (trends), pie chart (distribution),
-heatmap (cross-method), scatter plot (landscape), corpus coverage chart, comparison table."""
+Create a complete academic paper OUTLINE for a 15–20 page IEEE-style paper.
+TARGET LENGTH: approximately {TARGET_PAPER_WORDS} words of body text (do NOT plan for 30+ pages).
+Output markdown with `# Paper Title`, `## Abstract`, numbered sections (`## 1. Introduction`, etc.),
+and `###` subsections where appropriate.
+Include: Abstract (bullet points), Keywords line, and all major sections with 3–4 bullet points each.
+Default section order (adjust to match format template if provided):
+Abstract, Introduction, Related Work, Problem Statement, Methodology, Proposed Architecture,
+Evaluation/Results, Discussion, Limitations, Future Work, Conclusion, References.
+Plan for 5 figures: pipeline flowchart, system architecture, methodology diagram,
+results chart, corpus coverage.
+Do NOT output task instructions or requirements lists — only the outline."""
 
+    _check_abort()
     t0 = time.time()
     outline = OutlineAgent.run(outline_prompt, model)
+    sections_to_write = _extract_section_list(outline)
+    plan = _estimate_from_outline(outline, sections_to_write)
     steps.append({
         "agent": "outline",
         "name": "Outline Agent",
         "output_preview": outline[:500],
         "execution_time": round(time.time() - t0, 2),
+        **plan,
+    })
+    _emit(on_progress, {
+        "stage": "outline",
+        "message": (
+            f"Planned: {plan['planned_sections']} sections · "
+            f"~{plan['planned_words']:,} words · ~{plan['planned_pages']} pages"
+        ),
+        "progress": 18,
+        "milestone": "outline_plan",
+        "execution_time": round(time.time() - t0, 2),
+        **plan,
     })
     _emit(on_progress, {
         "stage": "outline",
@@ -329,6 +466,7 @@ heatmap (cross-method), scatter plot (landscape), corpus coverage chart, compari
         "execution_time": round(time.time() - t0, 2),
     })
 
+    _check_abort()
     # --- Step 2: Literature Review Agent ---
     _emit(on_progress, {
         "stage": "literature_review",
@@ -378,6 +516,7 @@ Requirements:
 - End with a paragraph identifying research gaps this paper addresses
 - Reference domain figures only; do not describe software pipelines"""
 
+    _check_abort()
     t0 = time.time()
     literature_review = LiteratureReviewAgent.run(lit_prompt, model)
 
@@ -400,20 +539,32 @@ Requirements:
         "output_preview": literature_review[:500],
         "execution_time": round(time.time() - t0, 2),
     })
+    citation_count = _count_inline_citations(literature_review)
     _emit(on_progress, {
         "stage": "literature_review",
-        "message": f"Literature Review Agent: complete ({len(lit_sources)} sources, {_word_count(literature_review)} words)",
+        "message": (
+            f"Found {len(lit_sources)} source(s) · {citation_count} verified citation(s) in draft"
+        ),
+        "progress": 38,
+        "milestone": "literature_citations",
+        "citation_count": citation_count,
+        "source_count": len(lit_sources),
+    })
+    _emit(on_progress, {
+        "stage": "literature_review",
+        "message": f"Literature Review Agent: complete ({_word_count(literature_review)} words)",
         "progress": 40,
         "execution_time": round(time.time() - t0, 2),
     })
 
+    _check_abort()
     # --- Step 3: Section Writer Agent ---
-    sections_to_write = _extract_section_list(outline)
     written_sections: dict[str, str] = {}
     section_progress_start = 40
     section_progress_span = 40
 
     for idx, section_name in enumerate(sections_to_write):
+        _check_abort()
         pct = section_progress_start + int(
             (idx / len(sections_to_write)) * section_progress_span
         )
@@ -488,7 +639,7 @@ METHODOLOGY GROUNDING (for Methodology/Architecture sections):
 - Describe approaches AS REPORTED in the literature, not as experiments you conducted.
 - Do NOT write "we trained" or "we collected" — write "[paper.pdf] reported that..."
 
-Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 900)} words; at least 3 paragraphs).
+Write ONLY ## {section_name} (target {SECTION_WORD_TARGETS.get(section_name, 600)} words; 2–3 concise paragraphs — do not exceed target).
 - Cite as [filename.pdf] only. No invented references, metrics, datasets, or experiments.
 - Never repeat sentences or ideas from Prior sections.
 - No placeholders. No instruction text. No meta-commentary.
@@ -525,6 +676,7 @@ Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 90
             "section": section_name,
         })
 
+    _check_abort()
     # --- Step 4: Section-by-Section Content Refinement ---
     _emit(on_progress, {
         "stage": "content_refiner",
@@ -568,6 +720,7 @@ Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 90
 
     sections_list = list(written_sections.keys())
     for idx, section_name in enumerate(sections_list):
+        _check_abort()
         pct = refine_progress_start + int(
             (idx / len(sections_list)) * refine_progress_span
         )
@@ -631,7 +784,7 @@ Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 90
         "Results", "Discussion", "Limitations", "Future Work", "Conclusion",
     ]
 
-    paper_parts = [f"## Abstract\n\n{abstract_text}\n"]
+    paper_parts = [f"# {topic}\n\n## Abstract\n\n{abstract_text}\n"]
     paper_parts.append(refined_lit)
     for sec in ordered_sections:
         if sec in refined_sections:
@@ -643,6 +796,7 @@ Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 90
             paper_parts.append(draft)
 
     refined_paper = "\n\n".join(paper_parts)
+    refined_paper = _trim_paper_to_word_limit(refined_paper, MAX_PAPER_WORDS)
 
     # --- Post-processing: sanitize, edit, renumber citations ---
     refined_paper = sanitize_paper(refined_paper, topic)
@@ -676,7 +830,9 @@ Write ONLY ## {section_name} (minimum {SECTION_WORD_TARGETS.get(section_name, 90
 
     return {
         "success": True,
-        "topic": topic,
+        "topic": raw_topic,
+        "paper_title": topic,
+        "format_template_arxiv": parsed.format_template_arxiv,
         "field": field,
         "model": model,
         "outline": outline,
@@ -744,8 +900,8 @@ Examples:
                 print(f"               {f['description']}")
         return 0
 
-    if len(args.topic) < 5:
-        print("Error: --topic must be at least 5 characters")
+    if len(args.topic) < 25:
+        print("Error: --topic must be at least 25 characters")
         return 1
 
     ensure_dirs()

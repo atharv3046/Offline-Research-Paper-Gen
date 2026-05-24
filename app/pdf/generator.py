@@ -23,12 +23,15 @@ from reportlab.platypus import (
     Spacer,
 )
 
-from app.config import OUTPUT_DIR, ensure_dirs
+from app.config import MAX_PDF_PAGES, MIN_PDF_PAGES, OUTPUT_DIR, PDF_FIGURE_COUNT, ensure_dirs
+from app.paper.filenames import default_paper_filename
 from app.paper.sanitizer import sanitize_paper
+from app.paper.topic_parser import extract_paper_title, looks_like_instruction_block
 from app.pdf.figures import generate_all_figures
 from app.rag.text_cleanup import clean_chunk, deduplicate_paragraphs
 
-MIN_PAGES = 12
+MIN_PAGES = MIN_PDF_PAGES
+MAX_PAGES = MAX_PDF_PAGES
 
 
 def _parse_markdown_sections(text: str, topic: str = "") -> list[tuple[str, str]]:
@@ -38,7 +41,7 @@ def _parse_markdown_sections(text: str, topic: str = "") -> list[tuple[str, str]
     as its heading (falling back to an empty string so the caller can skip it).
     """
     sections: list[tuple[str, str]] = []
-    current_heading = topic or ""   # Bug 3 fix: use actual topic, not "Untitled"
+    current_heading = ""
     current_lines: list[str] = []
 
     for line in text.splitlines():
@@ -150,18 +153,19 @@ def generate_paper_pdf(
     filename: str | None = None,
     field: str = "general",
     sources: list[str] | None = None,
+    author_name: str | None = None,
+    author_affiliation: str | None = None,
 ) -> Path:
-    """Generate 8–10 page PDF with domain figures."""
+    """Generate 15–20 page PDF with domain figures."""
     ensure_dirs()
     paper_text = sanitize_paper(paper_text, topic)
+    display_title = extract_paper_title(paper_text, topic)
 
-    safe_topic = re.sub(r"[^\w\s-]", "", topic)[:60].strip().replace(" ", "_")
     if not filename:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"paper_{safe_topic}_{timestamp}.pdf"
-    output_path = OUTPUT_DIR / filename
+        filename = default_paper_filename(topic, "pdf")
+    output_path = (OUTPUT_DIR / filename).resolve()
 
-    figures = generate_all_figures(topic, field, sources)
+    figures = generate_all_figures(topic, field, sources, max_figures=PDF_FIGURE_COUNT)
     figures_by_section: dict[str, list[dict]] = {}
     for fig in figures:
         key = _normalize_heading(fig.get("insert_after", ""))
@@ -207,7 +211,11 @@ def generate_paper_pdf(
 
     story: list = []
     story.append(Spacer(1, 1.5 * inch))
-    story.append(Paragraph(_escape_xml(topic), title_style))
+    story.append(Paragraph(_escape_xml(display_title), title_style))
+    if author_name:
+        story.append(Paragraph(_escape_xml(author_name), subtitle_style))
+    if author_affiliation:
+        story.append(Paragraph(_escape_xml(author_affiliation), subtitle_style))
     story.append(Paragraph(
         f"Academic Research Paper · {field.replace('_', ' ').title()} · "
         f"{datetime.now().strftime('%B %d, %Y')}",
@@ -225,18 +233,23 @@ def generate_paper_pdf(
         story.append(Paragraph(_escape_xml(fig["caption"]), toc_style))
     story.append(PageBreak())
 
-    sections = _parse_markdown_sections(paper_text, topic=topic)
+    sections = _parse_markdown_sections(paper_text, topic=display_title)
     if not sections:
-        sections = [(topic or "Research Paper", paper_text)]
+        sections = [("Research Paper", paper_text)]
 
-    # normalised form of the topic — used to skip the cover-page duplicate
-    topic_norm = _normalize_heading(topic)
+    title_norm = _normalize_heading(display_title)
 
     inserted_figs: set[int] = set()
     for heading, body in sections:
         hnorm = _normalize_heading(heading)
-        # Skip headings that belong on the cover page or are empty
-        if hnorm in ("title", "listoffigures") or hnorm == topic_norm or not hnorm:
+        block = f"{heading}\n{body[:400]}"
+        if (
+            hnorm in ("title", "listoffigures")
+            or not hnorm
+            or hnorm == title_norm
+            or len(heading) > 120
+            or looks_like_instruction_block(block)
+        ):
             continue
         story.append(Paragraph(_escape_xml(heading), heading_style))
         story.extend(_body_to_paragraphs(body, body_style))
@@ -251,20 +264,11 @@ def generate_paper_pdf(
         if fig["id"] not in inserted_figs:
             story.extend(_figure_block(fig, caption_style))
 
-    wc = _word_count(paper_text)
-    if wc < 7000:
-        story.append(PageBreak())
-        story.append(Paragraph("Appendix", heading_style))
-        for title, body in _academic_supplement(field, 7000 - wc):
-            section_body = deduplicate_paragraphs(clean_chunk(body))
-            story.append(Paragraph(_escape_xml(title), heading_style))
-            story.extend(_body_to_paragraphs(section_body, body_style))
-
     doc.build(story, onFirstPage=_add_page_number, onLaterPages=_add_page_number)
 
     page_count = len(PdfReader(str(output_path)).pages)
     if page_count < MIN_PAGES:
-        _append_neutral_pages(output_path, field, MIN_PAGES - page_count)
+        _append_neutral_pages(output_path, field, min(MIN_PAGES - page_count, 3))
 
     return output_path
 

@@ -253,7 +253,7 @@ function setupTopicInput() {
   const input = document.getElementById("topic-input");
   const counter = document.getElementById("topic-count");
   input.addEventListener("input", () => {
-    counter.textContent = `${input.value.length} / 500`;
+    counter.textContent = `${input.value.length} / 1500`;
   });
 
   document.querySelectorAll(".chip").forEach((chip) => {

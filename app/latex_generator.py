@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import OUTPUT_DIR, ensure_dirs
+from app.paper.filenames import default_paper_filename
 from app.pdf.figures import generate_all_figures
 
 
@@ -255,11 +256,9 @@ def generate_paper_latex(
     """Generate professional IEEEtran LaTeX document representing the paper."""
     ensure_dirs()
     
-    safe_topic = re.sub(r"[^\w\s-]", "", topic)[:60].strip().replace(" ", "_")
     if not filename:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"paper_{safe_topic}_{timestamp}.tex"
-    output_path = OUTPUT_DIR / filename
+        filename = default_paper_filename(topic, "tex")
+    output_path = (OUTPUT_DIR / filename).resolve()
     
     # Generate all synthetic figures
     figures = generate_all_figures(topic, field, sources)

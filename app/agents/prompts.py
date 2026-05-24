@@ -135,11 +135,23 @@ RESULTS / EVALUATION:
   this combined setting, this work provides a qualitative synthesis rather than empirical validation."
 - Do NOT admit insufficiency vaguely — present what IS known from the papers concretely.
 
-LENGTH: Each main section must have at least 3 full paragraphs (200+ words).
-TARGET: Minimum 8000 words total, filling at least 12 pages when rendered as PDF.
-Expand thin sections with depth, examples, analysis, and implications.
+LENGTH: Each main section: 2–3 concise paragraphs. Do NOT bloat length.
+TARGET: Approximately 5500–6200 words total (15–20 PDF pages with figures). Never exceed 6500 words.
+Expand thin sections with depth, but stay within the page budget.
 
 Output: Return only the corrected paper markdown. No meta-commentary.
+"""
+
+
+FORMAT_TEMPLATE_RULES = """
+FORMAT TEMPLATE (structure only — never copy wording):
+- Use the FORMAT TEMPLATE EXCERPTS only to mirror presentation: title block, abstract style,
+  keywords placement, section numbering (1, 2, 3…), heading hierarchy, figure/table captions,
+  citation style, and reference layout.
+- Do NOT copy sentences, results, or claims from the template paper.
+- All factual content must come from ALLOWED SOURCES / retrieved corpus for YOUR topic.
+- First output a formatted OUTLINE matching the template's section flow, then write sections.
+- Output must be markdown with `# Paper Title`, `## Abstract`, numbered main sections, and `###` subsections.
 """
 
 

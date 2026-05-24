@@ -583,8 +583,9 @@ def generate_all_figures(
     topic: str,
     field: str = "general",
     sources: list[str] | None = None,
+    max_figures: int = 5,
 ) -> list[dict[str, Any]]:
-    """Generate all 10 figures for the paper."""
+    """Generate research figures for the paper (default 5 for 15–20 page PDFs)."""
     ensure_dirs()
     sources = sources or []
     out_dir = OUTPUT_DIR / "figures"
@@ -592,18 +593,19 @@ def generate_all_figures(
 
     theme = detect_research_theme(topic, field)
 
-    figures: list[dict[str, Any]] = [
-        fig_pipeline_flowchart(out_dir, topic, theme),     # 1 – flowchart
-        fig_system_architecture(out_dir, topic, theme),    # 2 – architecture
-        fig_methodology_diagram(out_dir, field),           # 3 – methodology
-        fig_bar_chart(out_dir, topic, theme),              # 4 – bar chart
-        fig_line_graph(out_dir, topic, theme),             # 5 – line graph
-        fig_pie_chart(out_dir, topic, theme),              # 6 – pie chart
-        fig_heatmap(out_dir, topic, theme),                # 7 – heatmap
-        fig_scatter_plot(out_dir, topic, theme),           # 8 – scatter
-        fig_corpus_coverage(sources, out_dir),             # 9 – real corpus
-        fig_comparison_table(out_dir, topic, theme),       # 10 – table image
+    all_figs: list[dict[str, Any]] = [
+        fig_pipeline_flowchart(out_dir, topic, theme),
+        fig_system_architecture(out_dir, topic, theme),
+        fig_methodology_diagram(out_dir, field),
+        fig_bar_chart(out_dir, topic, theme),
+        fig_line_graph(out_dir, topic, theme),
+        fig_pie_chart(out_dir, topic, theme),
+        fig_heatmap(out_dir, topic, theme),
+        fig_scatter_plot(out_dir, topic, theme),
+        fig_corpus_coverage(sources, out_dir),
+        fig_comparison_table(out_dir, topic, theme),
     ]
+    figures = all_figs[: max(1, min(max_figures, len(all_figs)))]
 
     # Renumber sequentially and fix Figure N: prefix in captions
     for i, f in enumerate(figures, 1):

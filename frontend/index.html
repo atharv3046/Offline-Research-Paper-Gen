@@ -6,11 +6,20 @@
   <title>PaperForge — Local RAG Research Assistant</title>
   <meta name="description" content="100% offline, local RAG-powered research assistant using Ollama and ChromaDB.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="stylesheet" href="/static/premium-ui.css?v=1">
+  <script src="/static/app.js?v=12" defer></script>
 </head>
 <body>
+
+<div class="ambient-bg" aria-hidden="true">
+  <div class="ambient-orb ambient-orb-1"></div>
+  <div class="ambient-orb ambient-orb-2"></div>
+  <div class="ambient-orb ambient-orb-3"></div>
+  <div class="ambient-grid"></div>
+</div>
 
 <div id="toast-container" class="toast-container"></div>
 
@@ -49,7 +58,7 @@
         <div class="guide-card">
           <div class="guide-step-badge">4</div>
           <h3>Generate Research Papers</h3>
-          <p>Use <strong>Multi-Agent Analysis</strong> tab to generate full 8–10 page research papers. Enter your topic, pick a research field, then click Generate.</p>
+          <p>Use <strong>Multi-Agent Analysis</strong> tab to generate 15–20 page research papers. Enter your topic, pick a research field, then click Generate.</p>
           <div class="guide-tip">⚡ Generation takes 15–25 min depending on model</div>
         </div>
       </div>
@@ -101,7 +110,7 @@
       </div>
       <div>
         <div class="brand-name">PaperForge</div>
-        <div class="brand-tag">LOCAL LLM</div>
+        <div class="brand-tag">Offline Research Studio</div>
       </div>
     </div>
 
@@ -156,7 +165,7 @@
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           Upload File
         </button>
-        <input type="file" id="file-input" accept=".pdf,.txt,.md" multiple hidden>
+        <input type="file" id="file-input" accept=".pdf,.txt,.md,.docx" multiple hidden>
         <button class="kb-btn kb-rebuild" id="rebuild-btn" type="button">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           <span class="rebuild-spinner hidden" id="rebuild-spinner"></span>
@@ -175,13 +184,14 @@
     </button>
 
     <!-- User Profile -->
-    <div class="user-row">
+    <div class="user-row" title="Used as PDF author on the title page">
       <div class="user-avatar">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
       </div>
-      <div class="user-info">
-        <span class="user-name">Research User</span>
-        <span class="user-role">Ph.D. Student</span>
+      <div class="user-info user-info-edit">
+        <label class="user-field-label" for="user-name-input">Author (PDF)</label>
+        <input type="text" id="user-name-input" class="user-profile-input" value="Research User" maxlength="120" autocomplete="name">
+        <input type="text" id="user-role-input" class="user-profile-input user-profile-sub" value="Ph.D. Student" maxlength="200" placeholder="Affiliation / role" autocomplete="organization">
       </div>
     </div>
   </aside>
@@ -194,7 +204,7 @@
       <div class="topbar-left">
         <span class="topbar-page">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-          Research Dashboard
+          <span class="topbar-page-text">Research Dashboard</span>
         </span>
       </div>
 
@@ -213,10 +223,7 @@
         <div class="model-box">
           <div class="model-box-label">MODEL</div>
           <select id="model-select" class="model-select">
-            <option value="gemma3:4b">Gemma 3 4B</option>
-            <option value="llama3:8b">llama3:8b</option>
-            <option value="qwen3:14b">qwen3:14b</option>
-            <option value="deepseek-r1:14b">deepseek-r1:14b</option>
+            <option value="">Loading models…</option>
           </select>
         </div>
         <div class="status-pills">
@@ -292,20 +299,49 @@
         <div class="card">
           <div class="card-header">
             <div class="card-title">Research Topic</div>
-            <span id="topic-count" class="char-count">0 / 500</span>
+            <span id="topic-count" class="char-count">0 / 1500</span>
           </div>
           <textarea
             id="topic-input"
             class="topic-input"
             rows="3"
-            maxlength="500"
-            placeholder="e.g. Federated learning for privacy-preserving healthcare diagnostics using edge devices"
+            maxlength="1500"
+            placeholder="Paper title only — e.g. Transformer-based privacy-preserving healthcare prediction using federated learning"
           ></textarea>
+          <p class="gen-note">Put only your <strong>paper title/topic</strong> here (1–3 sentences). Paste long writing instructions in a separate doc or use the format template field below — not in this box.</p>
+          <div class="gen-field" style="margin-top:0.75rem">
+            <label class="gen-label" for="format-template-arxiv">Format template (arXiv ID, optional)</label>
+            <input
+              type="text"
+              id="format-template-arxiv"
+              class="topic-input"
+              maxlength="32"
+              placeholder="e.g. 2604.05018 — upload that PDF to Knowledge Base first"
+            />
+            <p class="gen-note">Uses an uploaded paper for <strong>structure/style only</strong> (sections, headings, layout). Does not copy its text.</p>
+          </div>
           <div class="example-chips">
             <span class="chip-label">Try:</span>
             <button class="chip" type="button" data-topic="Efficient transformer architectures for edge NLP deployment">CS · Transformers</button>
             <button class="chip" type="button" data-topic="CRISPR-based gene therapy approaches for rare genetic disorders">Biology · CRISPR</button>
             <button class="chip" type="button" data-topic="Information technology governance frameworks in enterprise systems">IT · Governance</button>
+          </div>
+          <div class="gen-options-row">
+            <label class="gen-label">Output Formats</label>
+            <div class="gen-checkboxes">
+              <label class="checkbox-label">
+                <input type="checkbox" id="gen-pdf" checked>
+                <span>PDF</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="gen-docx" checked>
+                <span>DOCX</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="gen-latex" checked>
+                <span>LaTeX</span>
+              </label>
+            </div>
           </div>
           <div class="gen-action-row">
             <button class="btn-generate" id="generate-btn" type="button" disabled>
@@ -313,8 +349,10 @@
               <span class="btn-generate-text">Generate Research Paper</span>
               <span class="btn-spinner hidden" id="gen-spinner"></span>
             </button>
+            <button class="btn-cancel hidden" id="cancel-generate-btn" type="button">Stop generation</button>
             <p id="generate-hint" class="gen-note">Upload PDFs and rebuild index to enable generation.</p>
           </div>
+          <p id="outline-plan-preview" class="gen-note outline-plan hidden"></p>
         </div>
 
         <!-- Pipeline Card -->
@@ -328,14 +366,14 @@
             <span class="pipe-arrow">→</span>
             <div class="pipe-agent" data-agent="literature_review"><span class="pa-icon">◇</span><strong>Literature</strong><small>RAG + cites</small></div>
             <span class="pipe-arrow">→</span>
-            <div class="pipe-agent" data-agent="section_writer"><span class="pa-icon">▣</span><strong>Sections</strong><small>5 parts</small></div>
+            <div class="pipe-agent" data-agent="section_writer"><span class="pa-icon">▣</span><strong>Sections</strong><small id="writer-live-label">8 sections</small></div>
             <span class="pipe-arrow">→</span>
-            <div class="pipe-agent" data-agent="content_refiner"><span class="pa-icon">✦</span><strong>Refiner</strong><small>Polish</small></div>
+            <div class="pipe-agent" data-agent="content_refiner"><span class="pa-icon">✦</span><strong>Refiner</strong><small id="refiner-live-label">Polish</small></div>
           </div>
           <div id="guide-steps" class="guide-steps hidden">
             <div class="gs-item"><span class="gs-num">1</span><div><strong>Upload PDFs</strong><p>Add research papers to the knowledge base. ChromaDB indexes them with local embeddings.</p></div></div>
             <div class="gs-item"><span class="gs-num">2</span><div><strong>Choose field &amp; model</strong><p>Pick CS, Biology, Physics, or General. Select your Ollama model.</p></div></div>
-            <div class="gs-item"><span class="gs-num">3</span><div><strong>Enter topic</strong><p>Describe your research focus. The Outline Agent plans an 8–10 page paper structure.</p></div></div>
+            <div class="gs-item"><span class="gs-num">3</span><div><strong>Enter topic</strong><p>Describe your research focus (25+ characters). The Outline Agent plans a 15–20 page paper structure.</p></div></div>
             <div class="gs-item"><span class="gs-num">4</span><div><strong>Generate &amp; download</strong><p>Watch live progress. Get Markdown + PDF + DOCX with figures and citations.</p></div></div>
           </div>
         </div>
@@ -344,7 +382,10 @@
         <div class="card hidden" id="pipeline-progress">
           <div class="card-header">
             <div class="card-title">Pipeline Progress</div>
-            <span id="elapsed-timer" class="elapsed">0:00</span>
+            <div class="progress-header-right">
+              <span id="elapsed-timer" class="elapsed">0:00</span>
+              <button class="btn-cancel btn-cancel-inline hidden" id="cancel-generate-btn-progress" type="button">Stop</button>
+            </div>
           </div>
           <div class="prog-bar-wrap">
             <div class="prog-bar" id="progress-bar" style="width:0%"></div>
@@ -363,11 +404,13 @@
             </div>
             <div class="output-btns">
               <button class="btn-outline-sm" id="copy-btn" type="button">Copy</button>
-              <a class="btn-filled-sm hidden" id="pdf-download" download>⬇ PDF</a>
-              <a class="btn-outline-sm hidden" id="docx-download" download>⬇ DOCX</a>
-              <a class="btn-outline-sm hidden" id="latex-download" download>⬇ LaTeX</a>
+              <a class="btn-filled-sm hidden" id="pdf-download" href="#" download>⬇ PDF</a>
+              <a class="btn-outline-sm hidden" id="docx-download" href="#" download>⬇ DOCX</a>
+              <a class="btn-outline-sm hidden" id="latex-download" href="#" download>⬇ LaTeX</a>
+              <button class="btn-outline-sm hidden" id="retry-export-btn" type="button">Build downloads</button>
             </div>
           </div>
+          <p id="export-status" class="gen-note export-status hidden"></p>
           <div class="tab-bar">
             <button class="tab active" type="button" data-tab="preview">Preview</button>
             <button class="tab" type="button" data-tab="raw">Raw Markdown</button>

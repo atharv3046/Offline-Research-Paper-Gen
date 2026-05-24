@@ -22,17 +22,29 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.config import DEFAULT_LLM_MODEL, DOCS_DIR, OLLAMA_URL, OUTPUT_DIR, ensure_dirs
+from app.config import (
+    DEFAULT_LLM_MODEL,
+    DOCS_DIR,
+    MAX_TOPIC_LENGTH,
+    MIN_TOPIC_LENGTH,
+    OLLAMA_URL,
+    OUTPUT_DIR,
+    ensure_dirs,
+)
 from app.field_config import get_available_fields
 from app.pdf.generator import generate_paper_pdf
 from app.docx_generator import generate_paper_docx
-from app.pipeline.paper_pipeline import run_paper_pipeline
+from app.ollama_utils import list_ollama_models, resolve_ollama_model
+from app.pipeline.paper_pipeline import PipelineAbortedError, run_paper_pipeline
 from app.progress_jobs import (
+    cancel_job,
     complete_job,
     create_job,
     fail_job,
     get_job,
+    is_job_aborted,
     record_progress,
+    request_abort,
 )
 from app.rag.indexer import (
     build_index,
@@ -109,12 +121,33 @@ def read_chatbot():
 
 
 class PaperRequest(BaseModel):
-    topic: str = Field(..., min_length=5, max_length=500)
+    topic: str = Field(..., min_length=MIN_TOPIC_LENGTH, max_length=MAX_TOPIC_LENGTH)
     model: str = DEFAULT_LLM_MODEL
     field: str = "general"
+    format_template_arxiv: str = Field(
+        default="",
+        max_length=32,
+        description="Optional arXiv ID (e.g. 2604.05018) of an uploaded PDF to mirror structure only.",
+    )
     generate_pdf: bool = True
     generate_docx: bool = True
     generate_latex: bool = True
+    author_name: str = Field(default="Research User", max_length=120)
+    author_affiliation: str = Field(default="Ph.D. Student", max_length=200)
+
+
+class ExportRequest(BaseModel):
+    """Re-export PDF/DOCX/LaTeX from an existing final_paper markdown body."""
+
+    final_paper: str = Field(..., min_length=100)
+    topic: str = Field(..., min_length=MIN_TOPIC_LENGTH, max_length=MAX_TOPIC_LENGTH)
+    field: str = "general"
+    sources: list[str] = Field(default_factory=list)
+    generate_pdf: bool = True
+    generate_docx: bool = True
+    generate_latex: bool = True
+    author_name: str = Field(default="Research User", max_length=120)
+    author_affiliation: str = Field(default="Ph.D. Student", max_length=200)
 
 
 @app.get("/api/fields")
@@ -178,7 +211,7 @@ async def list_files():
 
 @app.post("/api/upload")
 async def upload_file(file: UploadFile = File(...)):
-    allowed = {".pdf", ".txt", ".md"}
+    allowed = {".pdf", ".txt", ".md", ".docx"}
     suffix = Path(file.filename).suffix.lower()
     if suffix not in allowed:
         raise HTTPException(
@@ -236,6 +269,8 @@ def _finalize_paper_result(
     generate_pdf: bool,
     generate_docx: bool = True,
     generate_latex: bool = True,
+    author_name: str = "Research User",
+    author_affiliation: str = "Ph.D. Student",
 ) -> dict:
     """Attach PDF/DOCX/LaTeX path and timestamp to pipeline result."""
     clean_paper = result.get("final_paper", "")
@@ -251,13 +286,17 @@ def _finalize_paper_result(
                 topic,
                 field=result.get("field", "general"),
                 sources=result.get("sources"),
+                author_name=author_name,
+                author_affiliation=author_affiliation,
             )
             from pypdf import PdfReader
             page_count = len(PdfReader(str(pdf_path)).pages)
             result["pdf_filename"] = pdf_path.name
             result["pdf_url"] = f"/output/{pdf_path.name}"
             result["pdf_pages"] = page_count
-            result["figures_count"] = 10
+            from app.config import PDF_FIGURE_COUNT
+
+            result["figures_count"] = PDF_FIGURE_COUNT
         except Exception as exc:
             logger.error("PDF generation failed: %s", exc)
             result["pdf_error"] = str(exc)
@@ -295,15 +334,26 @@ def _finalize_paper_result(
     return result
 
 
-@app.post("/api/paper/generate/start")
-async def generate_paper_start(req: PaperRequest):
-    """Start pipeline in background; poll /api/paper/job/{job_id} for progress."""
+def _validate_generation_request(req: PaperRequest) -> str:
+    """Ensure index and Ollama model are ready; return resolved model name."""
     stats = get_index_stats()
     if stats["chunk_count"] == 0:
         raise HTTPException(
             status_code=400,
             detail="No documents indexed. Upload PDF papers first.",
         )
+    try:
+        return resolve_ollama_model(req.model)
+    except ValueError as exc:
+        installed = list_ollama_models()
+        hint = f" Installed: {', '.join(installed)}" if installed else " Run: ollama pull llama3:8b"
+        raise HTTPException(status_code=400, detail=f"{exc}.{hint}") from exc
+
+
+@app.post("/api/paper/generate/start")
+async def generate_paper_start(req: PaperRequest):
+    """Start pipeline in background; poll /api/paper/job/{job_id} for progress."""
+    model = _validate_generation_request(req)
 
     job_id = create_job()
 
@@ -320,17 +370,31 @@ async def generate_paper_start(req: PaperRequest):
                     "progress": 1,
                 },
             )
+            template_arxiv = (req.format_template_arxiv or "").strip() or None
             result = run_paper_pipeline(
-                req.topic, req.model, field=req.field, on_progress=on_progress
+                req.topic,
+                model,
+                field=req.field,
+                on_progress=on_progress,
+                should_abort=lambda: is_job_aborted(job_id),
+                format_template_arxiv=template_arxiv,
             )
+            if is_job_aborted(job_id):
+                cancel_job(job_id, "Generation cancelled by user")
+                return
+            export_topic = result.get("paper_title") or req.topic
             result = _finalize_paper_result(
                 result,
-                req.topic,
+                export_topic,
                 req.generate_pdf,
                 req.generate_docx,
                 req.generate_latex,
+                author_name=req.author_name,
+                author_affiliation=req.author_affiliation,
             )
             complete_job(job_id, result)
+        except PipelineAbortedError:
+            cancel_job(job_id, "Generation cancelled by user")
         except Exception as exc:
             logger.exception("Pipeline job %s failed", job_id)
             fail_job(job_id, str(exc))
@@ -348,40 +412,73 @@ async def get_paper_job(job_id: str):
     return job
 
 
-@app.post("/api/paper/generate")
-async def generate_paper(req: PaperRequest):
-    """Run the 4-agent pipeline and optionally export PDF."""
-    stats = get_index_stats()
-    if stats["chunk_count"] == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="No documents indexed. Upload PDF papers first.",
-        )
-
-    try:
-        result = run_paper_pipeline(req.topic, req.model, field=req.field)
-    except Exception as exc:
-        logger.exception("Paper pipeline failed")
-        raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}")
-
+@app.post("/api/paper/export")
+async def export_paper_formats(req: ExportRequest):
+    """Build PDF/DOCX/LaTeX files from completed paper markdown (e.g. after a failed export)."""
+    if not req.final_paper.strip():
+        raise HTTPException(status_code=400, detail="final_paper is empty")
+    base = {
+        "final_paper": req.final_paper,
+        "field": req.field,
+        "sources": req.sources,
+        "topic": req.topic,
+    }
     return _finalize_paper_result(
-        result,
+        base,
         req.topic,
         req.generate_pdf,
         req.generate_docx,
         req.generate_latex,
+        author_name=req.author_name,
+        author_affiliation=req.author_affiliation,
+    )
+
+
+@app.post("/api/paper/job/{job_id}/cancel")
+async def cancel_paper_job(job_id: str):
+    """Request cancellation of a running generation job."""
+    if not get_job(job_id):
+        raise HTTPException(status_code=404, detail="Job not found")
+    if not request_abort(job_id):
+        raise HTTPException(status_code=400, detail="Job is not running")
+    return {"success": True, "message": "Cancellation requested"}
+
+
+@app.post("/api/paper/generate")
+async def generate_paper(req: PaperRequest):
+    """Run the 4-agent pipeline and optionally export PDF."""
+    model = _validate_generation_request(req)
+
+    try:
+        template_arxiv = (req.format_template_arxiv or "").strip() or None
+        result = run_paper_pipeline(
+            req.topic,
+            model,
+            field=req.field,
+            format_template_arxiv=template_arxiv,
+        )
+    except PipelineAbortedError:
+        raise HTTPException(status_code=499, detail="Generation cancelled by user") from None
+    except Exception as exc:
+        logger.exception("Paper pipeline failed")
+        raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}")
+
+    export_topic = result.get("paper_title") or req.topic
+    return _finalize_paper_result(
+        result,
+        export_topic,
+        req.generate_pdf,
+        req.generate_docx,
+        req.generate_latex,
+        author_name=req.author_name,
+        author_affiliation=req.author_affiliation,
     )
 
 
 @app.post("/api/paper/generate/stream")
 async def generate_paper_stream(req: PaperRequest):
     """SSE stream of pipeline progress events, then final result."""
-    stats = get_index_stats()
-    if stats["chunk_count"] == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="No documents indexed. Upload PDF papers first.",
-        )
+    model = _validate_generation_request(req)
 
     event_queue: Queue = Queue()
     last_progress: list[int] = [0]
@@ -398,12 +495,18 @@ async def generate_paper_stream(req: PaperRequest):
                 "message": "Pipeline thread started",
                 "progress": 1,
             })
+            template_arxiv = (req.format_template_arxiv or "").strip() or None
             result = run_paper_pipeline(
-                req.topic, req.model, field=req.field, on_progress=on_progress
+                req.topic,
+                model,
+                field=req.field,
+                on_progress=on_progress,
+                format_template_arxiv=template_arxiv,
             )
+            export_topic = result.get("paper_title") or req.topic
             result = _finalize_paper_result(
                 result,
-                req.topic,
+                export_topic,
                 req.generate_pdf,
                 req.generate_docx,
                 req.generate_latex,
@@ -495,12 +598,11 @@ async def download_paper(filename: str):
 
 
 @app.get("/api/ollama/models")
-async def list_ollama_models():
+async def list_ollama_models_endpoint():
     try:
-        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=10)
-        resp.raise_for_status()
-        models = [m["name"] for m in resp.json().get("models", [])]
-        return {"success": True, "models": models}
+        models = list_ollama_models()
+        default_model = resolve_ollama_model(None) if models else DEFAULT_LLM_MODEL
+        return {"success": True, "models": models, "default_model": default_model}
     except Exception as exc:
         return {"success": False, "models": [], "error": str(exc)}
 
