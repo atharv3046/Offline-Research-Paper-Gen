@@ -876,12 +876,71 @@ function setupConvDate() {
 }
 
 /* ── New Research Button ── */
-function setupNewResearch() {
-  document.getElementById("btn-new-research")?.addEventListener("click", () => {
-    // Switch to multi-agent view
-    document.getElementById("tab-generate").click();
-    document.getElementById("topic-input")?.focus();
+let convCounter = 1;
+
+function createNewConversation() {
+  convCounter++;
+  const list = document.getElementById("conv-list");
+
+  // Deactivate all existing items
+  list.querySelectorAll(".conv-item").forEach(i => i.classList.remove("active"));
+
+  // Add new conversation to history
+  const li = document.createElement("li");
+  li.className = "conv-item active";
+  li.dataset.id = convCounter;
+  const now = new Date().toLocaleString("en-US", {
+    month: "numeric", day: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true
   });
+  li.innerHTML = `
+    <div class="conv-name">Conversation ${convCounter}</div>
+    <div class="conv-time">${now}</div>
+  `;
+  li.addEventListener("click", () => {
+    list.querySelectorAll(".conv-item").forEach(i => i.classList.remove("active"));
+    li.classList.add("active");
+  });
+  list.appendChild(li);
+
+  // Clear chat messages but keep welcome message
+  const messages = document.getElementById("chat-messages");
+  messages.innerHTML = `
+    <div class="welcome-message">
+      <div class="wm-icon">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <div class="wm-text">
+        <h2>New Research Session</h2>
+        <p>Start a new conversation. Your previous chats are saved in the sidebar.</p>
+        <div class="wm-hints">
+          <span class="wm-hint" data-q="Summarize the key findings in my documents">Summarize key findings</span>
+          <span class="wm-hint" data-q="What are the main research gaps discussed?">Research gaps</span>
+          <span class="wm-hint" data-q="What methodologies are described?">Methodologies used</span>
+        </div>
+      </div>
+    </div>`;
+
+  // Re-wire hint chips
+  messages.querySelectorAll(".wm-hint").forEach(hint => {
+    hint.addEventListener("click", () => {
+      const ta = document.getElementById("chat-input");
+      if (ta && hint.dataset.q) {
+        ta.value = hint.dataset.q;
+        ta.dispatchEvent(new Event("input"));
+        ta.focus();
+      }
+    });
+  });
+
+  // Switch to Quick Search tab
+  document.getElementById("tab-chat").click();
+  document.getElementById("chat-input")?.focus();
+  showToast("New research session started", "info");
+}
+
+function setupNewResearch() {
+  document.getElementById("btn-new-research")?.addEventListener("click", createNewConversation);
   document.getElementById("btn-open-chat")?.addEventListener("click", () => {
     document.getElementById("tab-chat").click();
     document.getElementById("chat-input")?.focus();

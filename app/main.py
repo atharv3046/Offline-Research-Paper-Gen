@@ -103,6 +103,10 @@ def read_index():
         headers={"Cache-Control": "no-cache"},
     )
 
+@app.get("/chatbot")
+def read_chatbot():
+    return FileResponse(os.path.join(frontend_dir, "chatbot.html"))
+
 
 class PaperRequest(BaseModel):
     topic: str = Field(..., min_length=5, max_length=500)

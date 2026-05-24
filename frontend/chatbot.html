@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperForge — Chatbot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/chatbot.css" />
+</head>
+<body>
+
+  <!-- ══════════ SIDEBAR ══════════ -->
+  <aside class="sidebar">
+
+    <!-- Brand — identical to PaperForge -->
+    <div class="sidebar-brand">
+      <div class="brand-logo">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">PaperForge</div>
+        <div class="brand-tag">CHATBOT</div>
+      </div>
+    </div>
+
+    <!-- Quick Actions -->
+    <div class="sidebar-actions">
+      <a href="/" class="btn-sidebar-ghost">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        Dashboard
+      </a>
+      <a href="/" class="btn-sidebar-ghost">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        New Research
+      </a>
+    </div>
+
+    <!-- Chat Groups -->
+    <div class="sidebar-group" style="flex:1; overflow:hidden; display:flex; flex-direction:column;">
+      <div class="sidebar-group-label">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        CHAT GROUPS
+      </div>
+
+      <div class="sidebar-search">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" id="searchInput" placeholder="Search groups..." />
+      </div>
+
+      <ul class="history-list" id="historyList"></ul>
+
+      <button class="btn-add-group" id="addGroupBtn">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        New Group
+      </button>
+    </div>
+
+    <div class="sidebar-spacer"></div>
+
+    <!-- User -->
+    <div class="sidebar-footer">
+      <div class="user-row">
+        <div class="user-avatar">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 4.8-2.1 4.8-4.8S14.7 2.4 12 2.4 7.2 4.5 7.2 7.2 9.3 12 12 12zm0 2.4c-3.2 0-9.6 1.6-9.6 4.8v2.4h19.2v-2.4c0-3.2-6.4-4.8-9.6-4.8z"/></svg>
+        </div>
+        <div class="user-info">
+          <span class="user-name">Research User</span>
+          <span class="user-role">Ph.D. Student</span>
+        </div>
+      </div>
+    </div>
+
+  </aside>
+
+  <!-- ══════════ CHAT PANEL ══════════ -->
+  <div class="chat-panel">
+
+    <!-- Topbar — matches PaperForge header -->
+    <header class="chat__header">
+      <div class="chat__header-left">
+        <div class="chat__breadcrumb">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          Chatbot
+        </div>
+        <div class="chat__title-wrap">
+          <span class="chat__title" id="chatTitle">Design Thinking</span>
+          <span class="chat__subtitle">deepseek-r1:14b · Offline</span>
+        </div>
+      </div>
+      <div class="chat__header-right">
+        <button class="icon-btn" title="Search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button class="icon-btn" title="More">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Messages -->
+    <div class="chat__messages" id="messagesContainer">
+      <div class="messages-date-divider"><span>Today</span></div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="chat__footer">
+      <div class="footer__toolbar">
+        <button class="toolbar-btn" id="voiceBtn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          Prompt
+        </button>
+        <button class="toolbar-btn" id="uploadBtn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Upload File
+        </button>
+        <input type="file" id="fileInput" accept=".pdf" multiple hidden />
+        <span class="upload-status" id="uploadStatus"></span>
+      </div>
+
+      <div class="chat-input-wrap">
+        <textarea
+          class="message-input"
+          id="messageInput"
+          placeholder="Ask me anything about your research documents…"
+          rows="1"
+          maxlength="2000"
+        ></textarea>
+        <button class="chat-send" id="sendBtn" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+      <div class="chat-hint">
+        <span>Press <kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line</span>
+        <span id="charCount">0 / 2000</span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script src="/static/chatbot.js"></script>
+</body>
+</html>
